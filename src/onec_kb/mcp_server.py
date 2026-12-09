@@ -10,7 +10,25 @@ try:
 except ImportError:  # mcp 1.x
     from mcp.server.fastmcp import FastMCP as MCPServer
 
-mcp = MCPServer("1c-kb")
+INSTRUCTIONS = """База знаний по выгрузке конфигурации 1С (метаданные + экспортные методы
+общих модулей), гибрид vector+BM25, запросы лучше формулировать по-русски.
+
+Как пользоваться:
+1. Начни с kb_bases — узнаешь имена доступных баз и размер индексов; при
+   нескольких базах параметр base обязателен во всех инструментах.
+2. kb_search — для вопросов («где рассчитывается себестоимость»), поиска API и
+   имён объектов; include_objects=false оставляет только код, exported=true —
+   только экспортные методы (публичный API модулей).
+3. kb_object — точное имя объекта (Справочник.Номенклатура → name=Номенклатура,
+   mdtype=Catalogs): реквизиты, ТЧ, синонимы, пути к XML.
+4. Проверь kb_status перед доверием индексу: индекс построен по выгрузке
+   src/cf и может отставать от рабочих правок (устаревшие файлы — попроси
+   человека запустить `1c-kb sync`).
+5. Тела методов в выдаче обрезаны. module_path — путь внутри выгрузки;
+   перед правкой кода открой файл целиком (по возможности через MCP
+   1c-platform-tools), а не доверяй фрагменту из поиска."""
+
+mcp = MCPServer("1c-kb", instructions=INSTRUCTIONS)
 
 
 def _index_for(base):
@@ -67,6 +85,58 @@ def kb_object(name: str, mdtype: str = "", base: str = "") -> str:
     return "\n\n".join(
         f"{r['signature']}  |  {r['module_path']}\n{r['doc']}\n{r['body']}"
         for r in rows)
+
+
+@mcp.tool()
+def kb_bases() -> str:
+    """Список доступных баз знаний (реестр ~/.1c-kb/projects.json) с числом
+    записей в индексах. Имя из списка — значение параметра base."""
+    reg = load_registry()
+    if not reg:
+        return "реестр пуст: запусти `1c-kb init` в проекте с выгрузкой src/cf"
+    import lancedb
+    out = []
+    for name, info in reg.items():
+        from .config import load_config
+        idir = index_dir(Path(info["path"]), load_config(Path(info["path"])))
+        tables = ""
+        try:
+            db = lancedb.connect(str(idir))
+            tables = ", ".join(f"{t}={db.open_table(t).count_rows()}"
+                               for t in db.table_names())
+        except Exception:
+            tables = "индекс не построен"
+        out.append(f"{name}: {info['path']}  [{tables}]")
+    return "\n".join(out)
+
+
+@mcp.tool()
+def kb_status(base: str = "") -> str:
+    """Свежесть индекса базы: пути, число записей, устаревшие/удалённые файлы
+    относительно выгрузки. Если устарело > 0 — индекс отстаёт, попроси
+    запустить `1c-kb sync`; результаты поиска по устаревшим файлам неполны."""
+    try:
+        idir, _ = _index_for(base)
+    except ValueError as e:
+        return str(e)
+    reg = load_registry()
+    if not base and len(reg) == 1:
+        base = next(iter(reg))
+    from .config import load_config
+    root = Path(reg[base]["path"])
+    cfg = load_config(root)
+    cf = dump_dir(root, cfg)
+    import lancedb
+    db = lancedb.connect(str(idir))
+    lines = [f"проект: {root}", f"выгрузка: {cf}", f"индекс: {idir}",
+             f"области: {', '.join(cfg.get('scopes', []))}"]
+    for t in db.table_names():
+        lines.append(f"  {t}: {db.open_table(t).count_rows()} записей")
+    from .sync import stale_count
+    stale, missing = stale_count(cf, idir)
+    lines.append(f"устарело: {stale} изменено, {missing} удалено"
+                 + (" — нужен 1c-kb sync" if stale or missing else ""))
+    return "\n".join(lines)
 
 
 if __name__ == "__main__":

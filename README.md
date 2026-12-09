@@ -89,8 +89,14 @@ VS Code (`.vscode/mcp.json` проекта):
 ```
 
 Инструменты: `kb_search(query, base, top, exported, include_objects)`,
-`kb_object(name, mdtype, base)`. `base` — имя из `1c-kb list`
-(реестр `~/.1c-kb/projects.json`); указывать обязательно, если баз несколько.
+`kb_object(name, mdtype, base)`, `kb_bases()`, `kb_status(base)`. `base` — имя
+из `kb_bases`/`1c-kb list` (реестр `~/.1c-kb/projects.json`); указывать
+обязательно, если баз несколько.
+
+Сервер отдаёт клиентам поле `instructions` (порядок работы: kb_bases →
+kb_search/kb_object, проверка свежести через kb_status, «тела обрезаны —
+открывай файл по module_path»), так что поддерживающие его агенты (VS Code,
+Cursor, Hermes) получают инструктаж автоматически, без отдельных скилов.
 
 ## Команды
 
