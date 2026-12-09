@@ -43,6 +43,9 @@ def cmd_init(args):
     for sc in cfg["scopes"]:
         if sc.startswith("modules-"):
             sync_modules(cf, idir, sc)
+        elif sc == "calls":
+            from .calls import sync_calls
+            sync_calls(cf, idir)
     print("готово")
 
 
@@ -53,9 +56,15 @@ def cmd_sync(args):
     if "cards" in scopes and (args.cards or "objects" not in _tables(idir)):
         from .sync import build_cards
         build_cards(cf, idir, rebuild=args.cards)
+    if "cards" in scopes:
+        from .subs import build_subsystems
+        build_subsystems(cf, idir)
     for sc in scopes:
         if sc.startswith("modules-"):
             sync_modules(cf, idir, sc)
+        elif sc == "calls":
+            from .calls import sync_calls
+            sync_calls(cf, idir)
     if args.scope:  # добавили новую область — запоминаем
         cfg["scopes"] = sorted(set(cfg.get("scopes", [])) | set(args.scope))
         save_config(root, cfg)
@@ -72,13 +81,17 @@ def _tables(idir):
 def cmd_search(args):
     from .engine import fmt, search
     _, _, _, idir = _roots(args)
-    cards, methods = search(idir, args.query, args.top, args.exported,
-                            not args.no_objects)
+    try:
+        cards, methods = search(idir, args.query, args.top, args.exported,
+                                not args.no_objects, args.subsystem)
+    except ValueError as e:
+        sys.exit(str(e))
+    scope = f" (подсистема: {args.subsystem})" if args.subsystem else ""
     if cards:
-        print("═ Метаданные:")
+        print(f"═ Метаданные{scope}:")
         print("\n".join(fmt(r) for r in cards))
     if methods:
-        print("═ Код:")
+        print(f"═ Код{scope}:")
         print("\n".join(fmt(r) for r in methods))
     if not cards and not methods:
         print("ничего не найдено (индекс пуст? 1c-kb sync)")
@@ -94,6 +107,69 @@ def cmd_card(args):
         print(f"{r['signature']}  |  {r['module_path']}\n{r['doc']}\n{r['body']}\n")
 
 
+def cmd_callers(args):
+    from .calls import fmt_callers, q_callers
+    _, _, _, idir = _roots(args)
+    try:
+        defs, rows = q_callers(idir, args.name, args.limit)
+    except ValueError as e:
+        sys.exit(str(e))
+    print(fmt_callers(args.name, defs, rows))
+
+
+def cmd_overrides(args):
+    from .calls import fmt_overrides, q_overrides
+    _, _, _, idir = _roots(args)
+    try:
+        defs, direct = q_overrides(idir, args.name)
+    except ValueError as e:
+        sys.exit(str(e))
+    print(fmt_overrides(args.name, defs, direct))
+
+
+def cmd_callees(args):
+    from .calls import fmt_callees, q_callees
+    _, _, _, idir = _roots(args)
+    try:
+        rows = q_callees(idir, args.module, args.limit)
+    except ValueError as e:
+        sys.exit(str(e))
+    print(fmt_callees(args.module, rows))
+
+
+def cmd_subsystems(args):
+    from .subs import list_subs, resolve, sub_objects, subsystems_of
+    _, _, _, idir = _roots(args)
+    try:
+        if args.object:
+            names = subsystems_of(idir, args.object)
+            if not names:
+                print(f"объект «{args.object}» не входит ни в одну подсистему")
+            else:
+                print("подсистемы: " + ", ".join(names))
+            return
+        if args.name:
+            name = resolve(idir, args.name)
+            if name is None:
+                sys.exit(f"подсистема не найдена: {args.name} "
+                         "(список: 1c-kb subsystems)")
+            rows = sub_objects(idir, name)
+            print(f"=== {name} ({len(rows)} объектов) ===")
+            cur = None
+            for md, obj in rows[: args.limit]:
+                if md != cur:
+                    print(f"[{md}]")
+                    cur = md
+                print(f"  {obj}")
+            return
+        rows = list_subs(idir)
+        print(f"подсистем: {len(rows)}")
+        for name, syn, cnt in rows[: args.limit]:
+            print(f"{name:45.45} {cnt:5}  {syn[:40]}")
+    except ValueError as e:
+        sys.exit(str(e))
+
+
 def cmd_status(args):
     root, cfg, cf, idir = _roots(args)
     from .sync import stale_count
@@ -105,6 +181,22 @@ def cmd_status(args):
     db = lancedb.connect(str(idir))
     for name in db.table_names():
         print(f"  таблица {name}: {db.open_table(name).count_rows()} записей")
+    calls_db = idir / "calls.db"
+    if calls_db.exists():
+        import sqlite3
+        con = sqlite3.connect(f"file:{calls_db}?mode=ro", uri=True)
+        nd = con.execute("SELECT COUNT(*) FROM defs").fetchone()[0]
+        ne = con.execute("SELECT COUNT(*) FROM edges").fetchone()[0]
+        con.close()
+        print(f"  граф вызовов: {nd} определений, {ne} вызовов")
+    subs_db = idir / "subs.db"
+    if subs_db.exists():
+        import sqlite3
+        con = sqlite3.connect(f"file:{subs_db}?mode=ro", uri=True)
+        ns = con.execute("SELECT COUNT(*) FROM subs_names").fetchone()[0]
+        nb = con.execute("SELECT COUNT(*) FROM subs").fetchone()[0]
+        con.close()
+        print(f"  подсистемы: {ns}, связей с объектами: {nb}")
     stale, missing = stale_count(cf, idir)
     print(f"области: {', '.join(cfg.get('scopes', []))}")
     print(f"устарело: {stale} файлов изменено, {missing} удалено"
@@ -156,6 +248,14 @@ def main(argv=None):
     p.add_argument("--top", type=int, default=8)
     p.add_argument("--exported", action="store_true")
     p.add_argument("--no-objects", action="store_true")
+    p.add_argument("--subsystem", help="фильтр по подсистеме (имя или синоним)")
+    p.add_argument("--base")
+
+    p = sub.add_parser("subsystems",
+                       help="подсистемы: список / содержимое / где объект")
+    p.add_argument("name", nargs="?", help="имя или синоним → её объекты")
+    p.add_argument("--object", help="показать подсистемы этого объекта")
+    p.add_argument("--limit", type=int, default=1000)
     p.add_argument("--base")
 
     p = sub.add_parser("card", help="карточка объекта по точному имени")
@@ -165,6 +265,19 @@ def main(argv=None):
 
     p = sub.add_parser("status", help="покрытие и устаревание")
     p.add_argument("--base")
+
+    p = sub.add_parser("callers", help="кто вызывает функцию/процедуру")
+    p.add_argument("name")
+    p.add_argument("--limit", type=int, default=40)
+    p.add_argument("--base")
+    p = sub.add_parser("overrides", help="где функция определена/переопределена")
+    p.add_argument("name")
+    p.add_argument("--base")
+    p = sub.add_parser("callees", help="куда вызывает модуль (общий модуль или ключ)")
+    p.add_argument("module")
+    p.add_argument("--limit", type=int, default=60)
+    p.add_argument("--base")
+
     sub.add_parser("list", help="реестр баз")
 
     sub.add_parser("serve", help="MCP-сервер (stdio)")
@@ -177,6 +290,8 @@ def main(argv=None):
     args = ap.parse_args(argv)
     {"init": cmd_init, "sync": cmd_sync, "search": cmd_search,
      "card": cmd_card, "status": cmd_status, "list": cmd_list,
+     "callers": cmd_callers, "overrides": cmd_overrides, "callees": cmd_callees,
+     "subsystems": cmd_subsystems,
      "serve": cmd_serve, "web": cmd_web}[args.cmd](args)
 
 

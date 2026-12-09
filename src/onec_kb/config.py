@@ -8,7 +8,7 @@ HOME = Path.home()
 REGISTRY = HOME / ".1c-kb" / "projects.json"
 CONFIG_NAME = ".1c-kb.json"
 
-DEFAULT_SCOPES = ["cards", "modules-exported"]
+DEFAULT_SCOPES = ["cards", "modules-exported", "calls"]
 ALL_SCOPES = DEFAULT_SCOPES + ["modules-all", "modules-object-form"]
 
 

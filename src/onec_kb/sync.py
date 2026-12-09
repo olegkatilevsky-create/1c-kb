@@ -42,6 +42,8 @@ def build_cards(cf_root: Path, idir: Path, rebuild=False, progress=print):
         ensure_table(db, "objects", rows_for(chunk_list[i:i + BATCH]))
         progress(f"  {min(i + BATCH, len(chunk_list))}/{len(chunk_list)}")
     ensure_fts(db, "objects")
+    from .subs import build_subsystems
+    build_subsystems(cf_root, idir, progress=progress)
     return len(chunk_list)
 
 

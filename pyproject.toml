@@ -4,11 +4,11 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "1c-kb"
-version = "0.3.0"
+version = "0.5.0"
 description = "Векторная база знаний по выгрузке конфигурации 1С: гибридный поиск (vector+BM25), CLI и MCP-сервер"
 readme = "README.md"
 requires-python = ">=3.10"
-license = { text = "MIT" }
+license = "MIT"
 dependencies = [
     "fastembed>=0.3",
     "lancedb>=0.20",

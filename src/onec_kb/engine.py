@@ -144,17 +144,35 @@ def fmt(r, body_chars=220):
     return "\n".join(out)
 
 
-def search(db_path, query, top=8, exported=False, include_objects=True):
+def search(db_path, query, top=8, exported=False, include_objects=True,
+           subsystem=None):
     import lancedb
+    from . import subs as subs_mod
+    keys = None
+    if subsystem:
+        name = subs_mod.resolve(db_path, subsystem)
+        if name is None:
+            raise ValueError(f"подсистема не найдена: {subsystem} "
+                             "(список: 1c-kb subsystems)")
+        keys = subs_mod.object_keys(db_path, name)
+    fetch = max(top * 4, 40) if keys else top
+
+    def _keep(rows):
+        if keys is None:
+            return rows[:top]
+        return [r for r in rows
+                if f"{r['mdtype']}.{r['object']}".lower() in keys][:top]
+
     db = lancedb.connect(str(db_path))
     vec = list(next(get_model().query_embed([query])))
     cards = methods = []
     if include_objects and "objects" in db.table_names():
-        cards = hybrid_rows(db.open_table("objects"), query, vec,
-                            max(3, top // 2))
+        cards = _keep(hybrid_rows(db.open_table("objects"), query, vec,
+                                  max(3, top // 2) if not keys else fetch))
     if "methods" in db.table_names():
-        methods = hybrid_rows(db.open_table("methods"), query, vec, top,
-                              "exported = true" if exported else None)
+        methods = _keep(hybrid_rows(db.open_table("methods"), query, vec,
+                                    fetch if keys else top,
+                                    "exported = true" if exported else None))
     return cards, methods
 
 

@@ -26,7 +26,15 @@ INSTRUCTIONS = """База знаний по выгрузке конфигура
    человека запустить `1c-kb sync`).
 5. Тела методов в выдаче обрезаны. module_path — путь внутри выгрузки;
    перед правкой кода открой файл целиком (по возможности через MCP
-   1c-platform-tools), а не доверяй фрагменту из поиска."""
+   1c-platform-tools), а не доверяй фрагменту из поиска.
+6. Для вопросов о связях кода — kb_callers(кто вызывает функцию) и
+   kb_overrides(где переопределён хук): определения, места вызова, &Вместо,
+   динамические вызовы. Статика: вызовы через рефлексность-итерации по
+   «Переопределяемым» модулям видны как определения, но не как конкретные
+   вызовы.
+7. Тематические границы кода задаёт подсистема: kb_subsystems (список /
+   содержимое / где объект) и kb_search(subsystem=...) — искать только в
+   подсистеме; карточка kb_object показывает подсистемы объекта."""
 
 mcp = MCPServer("1c-kb", instructions=INSTRUCTIONS)
 
@@ -48,18 +56,24 @@ def _index_for(base):
 
 @mcp.tool()
 def kb_search(query: str, base: str = "", top: int = 6, exported: bool = False,
-              include_objects: bool = True) -> str:
+              include_objects: bool = True, subsystem: str = "") -> str:
     """Гибридный (вектор+BM25) поиск по базе знаний конфигурации 1С.
 
     query — вопрос или имя объекта/функции (рус.). base — имя базы из
-    `1c-kb list` (обязательно, если баз больше одной). Секции: Метаданные
-    (карточки), Код (экспортные общие методы). Перед правкой кода открой
-    файл из module_path — тело в выдаче обрезано."""
+    `1c-kb list` (обязательно, если баз больше одной). subsystem — фильтр по
+    подсистеме (имя или русский синоним, список в kb_subsystems) — ищет
+    только среди объектов подсистемы. Секции: Метаданные (карточки), Код
+    (экспортные общие методы). Перед правкой кода открой файл из module_path —
+    тело в выдаче обрезано."""
     try:
         idir, _ = _index_for(base)
     except ValueError as e:
         return str(e)
-    cards, methods = search(idir, query, top, exported, include_objects)
+    try:
+        cards, methods = search(idir, query, top, exported, include_objects,
+                                subsystem or None)
+    except ValueError as e:
+        return str(e)
     out = []
     if cards:
         out.append("═ Метаданные:")
@@ -82,9 +96,43 @@ def kb_object(name: str, mdtype: str = "", base: str = "") -> str:
     rows = card_by_name(idir, name, mdtype)
     if not rows:
         return f"объект «{name}» не найден (уточни mdtype)"
-    return "\n\n".join(
+    out = []
+    try:
+        from .subs import subsystems_of
+        subs = subsystems_of(idir, name)
+        if subs:
+            out.append("Подсистемы: " + ", ".join(subs))
+    except ValueError:
+        pass
+    out.append("\n\n".join(
         f"{r['signature']}  |  {r['module_path']}\n{r['doc']}\n{r['body']}"
-        for r in rows)
+        for r in rows))
+    return "\n".join(out)
+
+
+@mcp.tool()
+def kb_subsystems(name: str = "", obj: str = "", base: str = "") -> str:
+    """Подсистемы конфигурации (иерархия уже развёрнута). Без параметров —
+    список с числом объектов; name — содержимое подсистемы (имя или русский
+    синоним); obj — в какие подсистемы входит объект (например Номенклатура).
+    Значение name удобно передавать в kb_search(subsystem=...)."""
+    try:
+        idir, _ = _index_for(base)
+        from .subs import list_subs, resolve, sub_objects, subsystems_of
+        if obj:
+            subs = subsystems_of(idir, obj)
+            return (f"{obj}: " + ", ".join(subs)) if subs else \
+                f"объект «{obj}» не входит ни в одну подсистему"
+        if name:
+            real = resolve(idir, name)
+            if real is None:
+                return f"подсистема не найдена: {name} (список без name)"
+            rows = sub_objects(idir, real)
+            return f"{real} ({len(rows)} объектов):\n" + "\n".join(
+                f"  {md}.{o}" for md, o in rows[:300])
+        return "\n".join(f"{n} [{c}] {s}" for n, s, c in list_subs(idir))
+    except ValueError as e:
+        return str(e)
 
 
 @mcp.tool()
@@ -137,6 +185,35 @@ def kb_status(base: str = "") -> str:
     lines.append(f"устарело: {stale} изменено, {missing} удалено"
                  + (" — нужен 1c-kb sync" if stale or missing else ""))
     return "\n".join(lines)
+
+
+@mcp.tool()
+def kb_callers(name: str, base: str = "", limit: int = 30) -> str:
+    """Кто вызывает функцию/процедуру 1С по имени: определения во всех модулях
+    + места вызова (квалифицированные ОбщиеМодуль.Ф(), динамические
+    ПолучитьОбщийМодуль/Вычислить, локальные, подмены &Вместо). Требует область
+    calls (1c-kb sync --scope calls)."""
+    try:
+        idir, _ = _index_for(base)
+        from .calls import fmt_callers, q_callers
+        defs, rows = q_callers(idir, name, limit)
+    except ValueError as e:
+        return str(e)
+    return fmt_callers(name, defs, rows)
+
+
+@mcp.tool()
+def kb_overrides(name: str, base: str = "") -> str:
+    """Где функция определена и переопределена: все модули с таким именем
+    функции (хуки «*Переопределяемый») + прямые подмены &Вместо. Показывает
+    экспортированность и признак хука."""
+    try:
+        idir, _ = _index_for(base)
+        from .calls import fmt_overrides, q_overrides
+        defs, direct = q_overrides(idir, name)
+    except ValueError as e:
+        return str(e)
+    return fmt_overrides(name, defs, direct)
 
 
 if __name__ == "__main__":

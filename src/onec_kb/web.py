@@ -61,16 +61,60 @@ def create_app(default_base=None):
 
     @app.get("/api/search")
     def api_search(q: str, top: int = 8, exported: bool = False,
-                   objects: bool = True, base: str = ""):
+                   objects: bool = True, base: str = "", subsystem: str = ""):
         if not q.strip():
             return {"cards": [], "methods": []}
-        cards, methods = search(pick(base), q, top, exported, objects)
+        try:
+            cards, methods = search(pick(base), q, top, exported, objects,
+                                    subsystem or None)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
         return {"cards": _slim(cards), "methods": _slim(methods)}
+
+    @app.get("/api/snippet")
+    def api_snippet(path: str, name: str = "", base: str = "", ctx: int = 4):
+        """Строки исходника вокруг определения name в файле выгрузки."""
+        import re
+        reg = load_registry()
+        root = None
+        if base and base in reg:
+            root = __import__("pathlib").Path(reg[base]["path"])
+        elif len(reg) == 1:
+            root = __import__("pathlib").Path(next(iter(reg.values()))["path"])
+        if root is None:
+            raise HTTPException(400, "укажи base")
+        cf = dump_dir(root, load_config(root)).resolve()
+        f = (cf / path).resolve()
+        if not str(f).startswith(str(cf)) or not f.is_file():
+            raise HTTPException(404, f"файл не найден: {path}")
+        lines = f.read_text(encoding="utf-8", errors="replace").splitlines()
+        line = 1
+        if name:
+            pat = re.compile(r"(?i)^\s*(экспорт\s+)?(функция|процедура)\s+"
+                             + re.escape(name) + r"\b")
+            for i, s in enumerate(lines):
+                if pat.match(s):
+                    line = i + 1
+                    break
+        a = max(0, line - 1 - ctx)
+        b = min(len(lines), line + 14)
+        return {"abs": f.as_posix(), "line": line, "start": a + 1,
+                "snippet": "\n".join(lines[a:b])}
 
     @app.get("/api/card")
     def api_card(name: str, mdtype: str = "", base: str = ""):
         rows = card_by_name(pick(base), name.replace("'", ""), mdtype)
         return {"rows": _slim(rows)}
+
+    @app.get("/api/callers")
+    def api_callers(name: str, base: str = "", limit: int = 30):
+        try:
+            from .calls import q_callers
+            defs, rows = q_callers(pick(base), name.replace("'", ""), limit)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        return {"defs": [list(d) for d in defs],
+                "rows": [list(r) for r in rows]}
 
     @app.get("/", response_class=HTMLResponse)
     def index():
@@ -101,6 +145,10 @@ h2{font-size:13px;text-transform:uppercase;letter-spacing:.06em;color:var(--mute
 .doc{color:var(--text)}.body{color:var(--muted);font-family:ui-monospace,Consolas,monospace;font-size:12.5px;max-height:8em;overflow:auto}
 .chip{display:inline-block;font-size:11px;padding:1px 8px;border-radius:99px;background:var(--line);color:var(--muted);margin-left:8px;vertical-align:2px}
 #st{color:var(--muted);font-size:13px;margin-top:12px}.err{color:#e5534b}
+.cgl{color:var(--acc);font-size:12px;cursor:pointer;margin-left:8px}
+.cg{margin-top:6px;font-size:12.5px;color:var(--muted)}
+.cg .cgrow{padding:2px 0;border-top:1px dashed var(--line)}
+.snip{margin:6px 0 0;padding:8px;background:var(--bg);border:1px solid var(--line);border-radius:8px;overflow:auto;font:12px/1.4 ui-monospace,Consolas,monospace;max-height:18em;white-space:pre}
 .toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--acc);color:#fff;padding:8px 16px;border-radius:10px;opacity:0;transition:.3s}
 </style></head><body><div class="wrap">
 <h1>База знаний конфигурации 1С <span id="bchip" class="chip"></span></h1>
@@ -118,10 +166,25 @@ const $=id=>document.getElementById(id);
 async function j(u){const r=await fetch(u);if(!r.ok)throw new Error((await r.json()).detail||r.status);return r}
 function esc(s){return (s||'').replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]))}
 function card(r){const k=r.kind==='card'?'🗂':(r.exported?'E':'•');
- return `<div class="card"><div class="sig">${k} ${esc(r.signature)}</div>
+ const cg=r.kind==='card'?'':`<span class="cgl" onclick="callers(this,'${esc(r.name)}')">🔗 кто вызывает</span> <span class="cgl" onclick="snip(this,'${esc(r.name)}','${esc(r.module_path)}')">📄 контекст</span>`;
+ return `<div class="card"><div class="sig">${k} ${esc(r.signature)}${cg}</div>
  <div class="path" onclick="cp('${esc(r.module_path)}')" title="клик — скопировать путь">${esc(r.context)} | ${esc(r.module_path)}</div>
  ${r.doc?`<div class="doc">${esc(r.doc).slice(0,500)}</div>`:''}
- ${r.body?`<div class="body">${esc(r.body).slice(0,700)}</div>`:''}</div>`}
+ ${r.body?`<div class="body">${esc(r.body).slice(0,700)}</div>`:''}<div class="cg"></div></div>`}
+async function callers(el,name){const box=el.closest('.card').querySelector('.cg');
+ if(box.dataset.on){box.innerHTML='';box.dataset.on='';return}
+ box.dataset.on=1;box.textContent='ищу связи…';
+ try{const d=await (await j('/api/callers?name='+encodeURIComponent(name)+'&base='+encodeURIComponent($('base').value))).json();
+  const rows=d.rows.map(r=>`<div class="cgrow"><b>${r[5]}</b>× ${esc(r[1]?r[0]+'.'+r[1]:r[0])}() → ${esc(r[2])}.${esc(r[3])}()${r[4]!=='qualified'?' <i>['+r[4]+']</i>':''} · ${esc(r[6])}</div>`).join('');
+  box.innerHTML=(d.defs.length?`определений: ${d.defs.length}`:'нет определений')+(rows?'<br>'+rows:'')||'—';}
+ catch(e){box.innerHTML='<span class="err">'+esc(e.message)+'</span>'}}
+async function snip(el,name,path){const box=el.closest('.card').querySelector('.cg');
+ if(box.dataset.snip){box.innerHTML='';box.dataset.snip='';return}
+ box.dataset.snip=1;box.textContent='читаю файл…';
+ try{const d=await(await j('/api/snippet?path='+encodeURIComponent(path)+'&name='+encodeURIComponent(name)+'&base='+encodeURIComponent($('base').value))).json();
+  const url='vscode://file/'+encodeURI(d.abs)+':'+d.line;
+  box.innerHTML=`<a class="cgl" href="${url}">${esc(d.abs.split('/').pop())}:${d.line} — открыть в VS Code ↗</a><pre class="snip">${esc(d.snippet)}</pre>`;}
+ catch(e){box.innerHTML='<span class="err">'+esc(e.message)+'</span>';box.dataset.snip=''}}
 async function cp(t){await navigator.clipboard.writeText(t);const el=$('toast');el.style.opacity=1;setTimeout(()=>el.style.opacity=0,900)}
 async function go(){const q=$('q').value.trim();if(!q)return;
  $('st').textContent='ищу…';$('out').innerHTML='';
