@@ -21,6 +21,29 @@ pip install git+https://github.com/olegkatilevsky-create/1c-kb.git          # в
 `intfloat/multilingual-e5-large`, `minishlab/potion-multilingual-128M`;
 у них другая размерность векторов, готовый индекс придётся перестроить).
 
+## Обновление
+
+Сам пакет (установка шла из git, обновление — переустановкой той же команды):
+
+```bash
+uv tool upgrade 1c-kb                              # для uv tool
+pip install --upgrade --force-reinstall --no-cache-dir \
+    git+https://github.com/olegkatilevsky-create/1c-kb.git    # для pip
+```
+
+Индекс базы — отдельно от пакета, после правок в выгрузке:
+
+```bash
+1c-kb sync            # пересчитает только изменённые файлы
+1c-kb status          # что устарело
+```
+
+`sync` идемпотентен и инкрементален (по sha256), поэтому его можно повесить на
+cron/планировщик после каждого `dump config`. Смена модели (`KB_MODEL`) — это
+другие векторы: готовый индекс с ней несовместим, нужно удалить директорию
+индекса и заново `1c-kb init` (или `rm <индекс>/state.json` + `sync` при
+совместимом формате).
+
 ## Быстрый старт (в проекте с выгрузкой)
 
 ```bash
