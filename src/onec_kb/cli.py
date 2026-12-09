@@ -124,6 +124,13 @@ def cmd_serve(args):
     mcp.run(transport="stdio")
 
 
+def cmd_web(args):
+    import uvicorn
+    from .web import create_app
+    print(f"1c-kb web → http://{args.host}:{args.port}")
+    uvicorn.run(create_app(args.base), host=args.host, port=args.port, log_level="warning")
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="1c-kb",
                                  description="Векторная база знаний по выгрузке конфигурации 1С")
@@ -162,10 +169,15 @@ def main(argv=None):
 
     sub.add_parser("serve", help="MCP-сервер (stdio)")
 
+    p = sub.add_parser("web", help="веб-интерфейс поиска (для аналитиков без консоли)")
+    p.add_argument("--host", default="127.0.0.1", help="0.0.0.0 — доступ из локальной сети")
+    p.add_argument("--port", type=int, default=8765)
+    p.add_argument("--base", default=None, help="база по умолчанию (если в реестре несколько)")
+
     args = ap.parse_args(argv)
     {"init": cmd_init, "sync": cmd_sync, "search": cmd_search,
      "card": cmd_card, "status": cmd_status, "list": cmd_list,
-     "serve": cmd_serve}[args.cmd](args)
+     "serve": cmd_serve, "web": cmd_web}[args.cmd](args)
 
 
 if __name__ == "__main__":
