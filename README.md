@@ -1,0 +1,97 @@
+# 1c-kb
+
+Векторная база знаний по **выгрузке конфигурации 1С** (формат flat-v8 `src/cf`):
+гибридный поиск вектор+BM25 по метаданным и экспортным методам общих модулей.
+CLI + MCP-сервер (Hermes, VS Code, любой MCP-клиент). 1С на машине **не нужна** —
+только исходники выгрузки. Python 3.10+.
+
+## Установка
+
+```bash
+uv tool install git+https://github.com/<you>/1c-kb.git      # или
+pip install git+https://github.com/<you>/1c-kb.git          # в venv
+```
+
+При первом построении индекса скачивается ONNX-модель
+`paraphrase-multilingual-MiniLM-L12-v2` (~450 МБ, кэш `~/.cache`).
+Другая модель: переменная окружения `KB_MODEL`
+(доступны `sentence-transformers/paraphrase-multilingual-mpnet-base-v2`,
+`intfloat/multilingual-e5-large`, `minishlab/potion-multilingual-128M`).
+
+## Быстрый старт (в проекте с выгрузкой)
+
+```bash
+cd C:/proj/МояКонфигурация        # рядом должен быть src/cf (dump config)
+1c-kb init                        # индекс: ./.1c-kb/, база попадает в реестр
+1c-kb search "как рассчитывается себестоимость" --top 5
+1c-kb card Номенклатура --mdtype Catalogs
+1c-kb status                      # покрытие и устаревание
+1c-kb sync                        # после правок кода: только изменённые файлы
+```
+
+Нет выгрузки — выгрузи через 1C Platform Tools (MCP `1c`, dump config),
+потом `1c-kb init --dump src/cf`.
+
+## Области индексации (scopes)
+
+| scope | что | по умолчанию |
+|---|---|---|
+| `cards` | карточки метаданных (справочники, документы, регистры, отчёты…) | ✅ |
+| `modules-exported` | экспортные методы общих модулей | ✅ |
+| `modules-all` | все методы общих модулей (⚠ пересоздаёт methods) | ⬜ |
+| `modules-object-form` | модули форм/объектов/менеджеров | ⬜ |
+
+Добавить позже: `1c-kb sync --scope modules-all` (или `modules-object-form`).
+
+## MCP-сервер
+
+```bash
+1c-kb serve        # stdio
+```
+
+Hermes (`config.yaml`):
+```yaml
+mcp_servers:
+  1c-kb:
+    command: 1c-kb        # или полный путь к Scripts/1c-kb.exe
+    args: [serve]
+```
+
+VS Code (`.vscode/mcp.json` проекта):
+```json
+{ "servers": { "1c-kb": { "type": "stdio", "command": "1c-kb", "args": ["serve"] } } }
+```
+
+Инструменты: `kb_search(query, base, top, exported, include_objects)`,
+`kb_object(name, mdtype, base)`. `base` — имя из `1c-kb list`
+(реестр `~/.1c-kb/projects.json`); обязателен, если баз несколько.
+
+## Команды
+
+```
+1c-kb init [PATH] [--dump D] [--index DIR] [--name N] [--scope S ...] [--skip-build]
+1c-kb sync [--base B] [--scope S ...] [--cards]
+1c-kb search "запрос" [--top N] [--exported] [--no-objects] [--base B]
+1c-kb card ИМЯ [--mdtype M] [--base B]
+1c-kb status | list | serve
+```
+
+## Как это работает
+
+- Парсер `.bsl`: `Экспорт` в конце строки (стиль УТ/ERP), доки `// Параметры:`,
+  `#Область`, директивы, флаги общего модуля из XML.
+- Карточки из XML: синонимы, реквизиты с типами (`cfg:CatalogRef.…`), ТЧ,
+  измерения/ресурсы, значения перечислений.
+- Индекс: LanceDB (вектор 384d + BM25 с `analyzer=code`, русским стеммером и
+  распадкой идентификаторов `ПолучитьСчетаУчета → получить счета учет`).
+- Вектор считается по КОРОТКОМУ тексту (имя+синоним+док), BM25 — по полному.
+- Синхронизация по sha256 (`.1c-kb/state.json`), батчами, идемпотентно.
+
+Ориентир времени на CPU: карточки ~8.5k ≈ 8 мин; общие модули УТ (~77k методов)
+≈ 50 мин; разовый поиск ≈ 1–3 с.
+
+## Roadmap
+
+- Web-UI «для аналитика без консоли» поверх того же ядра.
+- Кросс-энкодер-ребейкинг топ-N.
+- Слой «кто вызывает / где переопределено» (граф вызовов из всех .bsl).

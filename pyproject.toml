@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "1c-kb"
+version = "0.1.0"
+description = "Векторная база знаний по выгрузке конфигурации 1С: гибридный поиск (vector+BM25), CLI и MCP-сервер"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+dependencies = [
+    "fastembed>=0.3",
+    "lancedb>=0.20",
+    "mcp>=2",
+]
+
+[project.scripts]
+1c-kb = "onec_kb.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
