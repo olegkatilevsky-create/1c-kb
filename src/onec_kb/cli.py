@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""CLI: 1c-kb init|sync|search|status|serve|list|card"""
+"""CLI: 1c-kb init|sync|search|status|serve|list|card|selfupdate"""
 import argparse
 import sys
 from pathlib import Path
@@ -95,6 +95,8 @@ def cmd_search(args):
         print("\n".join(fmt(r) for r in methods))
     if not cards and not methods:
         print("ничего не найдено (индекс пуст? 1c-kb sync)")
+    from .update import maybe_notify
+    maybe_notify()
 
 
 def cmd_card(args):
@@ -201,6 +203,8 @@ def cmd_status(args):
     print(f"области: {', '.join(cfg.get('scopes', []))}")
     print(f"устарело: {stale} файлов изменено, {missing} удалено"
           + (" — запусти 1c-kb sync" if stale or missing else ""))
+    from .update import maybe_notify
+    maybe_notify()
 
 
 def cmd_list(args):
@@ -223,9 +227,42 @@ def cmd_web(args):
     uvicorn.run(create_app(args.base), host=args.host, port=args.port, log_level="warning")
 
 
+def cmd_selfupdate(args):
+    import json as _json
+    from .update import GIT_URL, check_now, is_editable_install, _ver
+    installed, latest = check_now()
+    behind = bool(latest) and _ver(latest) > _ver(installed)
+    if args.json:
+        print(_json.dumps({"installed": installed, "latest": latest,
+                           "behind": behind}, ensure_ascii=False))
+    elif latest is None:
+        print(f"установлена: {installed}\nне удалось проверить обновление "
+              f"(нет связи с PyPI/GitHub?) — офлайн молчим везде")
+    elif behind:
+        print(f"установлена:  {installed}\nдоступна:     {latest}")
+        if is_editable_install():
+            print(f"установка из исходников (editable) — обнови рабочую копию:\n"
+                  f"  git -C <клон> pull && pip install -e <клон>")
+        else:
+            print(f"обновление: pip install --upgrade --force-reinstall --no-cache-dir {GIT_URL}"
+                  f"   (или uv tool upgrade 1c-kb)")
+    else:
+        print(f"установлена актуальная версия: {installed}")
+    if latest is None:
+        sys.exit(1)
+    if args.upgrade and behind and not is_editable_install():
+        import subprocess
+        rc = subprocess.call([sys.executable, "-m", "pip", "install", "--upgrade",
+                              "--force-reinstall", "--no-cache-dir", GIT_URL])
+        sys.exit(rc)
+
+
 def main(argv=None):
+    from .update import installed_version
     ap = argparse.ArgumentParser(prog="1c-kb",
                                  description="Векторная база знаний по выгрузке конфигурации 1С")
+    ap.add_argument("--version", action="version",
+                    version=f"1c-kb {installed_version()}")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     p = sub.add_parser("init", help="найти выгрузку, построить индекс")
@@ -287,11 +324,18 @@ def main(argv=None):
     p.add_argument("--port", type=int, default=8765)
     p.add_argument("--base", default=None, help="база по умолчанию (если в реестре несколько)")
 
+    p = sub.add_parser("selfupdate", help="проверить/установить обновление пакета")
+    p.add_argument("--check", action="store_true",
+                   help="только проверка (поведение по умолчанию)")
+    p.add_argument("--upgrade", action="store_true",
+                   help="обновить через pip (не для editable-установки)")
+    p.add_argument("--json", action="store_true", help="машинный вывод")
+
     args = ap.parse_args(argv)
     {"init": cmd_init, "sync": cmd_sync, "search": cmd_search,
      "card": cmd_card, "status": cmd_status, "list": cmd_list,
      "callers": cmd_callers, "overrides": cmd_overrides, "callees": cmd_callees,
-     "subsystems": cmd_subsystems,
+     "subsystems": cmd_subsystems, "selfupdate": cmd_selfupdate,
      "serve": cmd_serve, "web": cmd_web}[args.cmd](args)
 
 

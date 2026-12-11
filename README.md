@@ -23,6 +23,16 @@ pip install git+https://github.com/olegkatilevsky-create/1c-kb.git          # в
 
 ## Обновление
 
+```bash
+1c-kb selfupdate --check   # сравнить с remote (PyPI → GitHub release → тег → main/pyproject)
+1c-kb selfupdate --json    # машинный вывод {installed, latest, behind}
+1c-kb --version
+```
+
+`status`/`search` раз в 7 дней (переменная `1C_KB_UPDATE_CHECK_DAYS`, отключение —
+`1C_KB_NO_UPDATE_CHECK=1`) ненавязчиво печатают в stderr «available: 1c-kb X.Y — …»;
+полностью офлайн молчат (кэш проверки `~/.1c-kb/update.json`).
+
 Сам пакет (установка шла из git, обновление — переустановкой той же команды):
 
 ```bash
@@ -113,6 +123,7 @@ Cursor, Hermes) получают инструктаж автоматически
 1c-kb callees ИМЯ_МОДУЛЯ [--limit N] [--base B]   # куда вызывает модуль
 1c-kb subsystems [ИМЯ|СИНОНИМ] [--object ОБЪЕКТ]  # подсистемы: список/состав/где объект
 1c-kb status | list | serve
+1c-kb selfupdate [--check] [--upgrade] [--json]   # обновление пакета (PyPI/GitHub)
 1c-kb web [--host H] [--port 8765] [--base B]   # веб-UI для аналитика без консоли
 ```
 
@@ -178,10 +189,6 @@ Cursor, Hermes) получают инструктаж автоматически
 - Автоматическое перестроение индекса при смене модели: имя модели и
   размерность векторов писать в метаданные индекса, `sync`/`status` — детектировать
   несовместимость и перестраивать самому (или подсказывать команду).
-- Проверка наличия обновлений самого пакета и уведомления пользователя:
-  `1c-kb selfupdate --check` сравнивает установленную версию с тегом `main`
-  в remote (или PyPI), `status`/`search` раз в N дней ненавязчиво печатают
-  «available: 1c-kb X.Y — pip install --upgrade …»; полностью офлайн — молчат.
 - Авторизация токеном для `web --host 0.0.0.0`.
 - Кросс-энкодер-ребейкинг топ-N.
 - Движение данных: кто читает/пишет регистры накопления и сведений
