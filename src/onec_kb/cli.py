@@ -139,6 +139,16 @@ def cmd_callees(args):
     print(fmt_callees(args.module, rows))
 
 
+def cmd_impact(args):
+    from .calls import fmt_impact, q_impact
+    _, _, _, idir = _roots(args)
+    try:
+        defs, rows, trunc = q_impact(idir, args.name, args.depth)
+    except ValueError as e:
+        sys.exit(str(e))
+    print(fmt_impact(args.name, defs, rows, args.depth, args.limit, trunc))
+
+
 def cmd_subsystems(args):
     from .subs import list_subs, resolve, sub_objects, subsystems_of
     _, _, _, idir = _roots(args)
@@ -315,6 +325,14 @@ def main(argv=None):
     p.add_argument("--limit", type=int, default=60)
     p.add_argument("--base")
 
+    p = sub.add_parser("impact",
+                       help="blast radius: что сломается, если изменить метод")
+    p.add_argument("name")
+    p.add_argument("--depth", type=int, default=3,
+                   help="глубина транзитивного замыкания (по умолч. 3)")
+    p.add_argument("--limit", type=int, default=80, help="сколько зависимых показать")
+    p.add_argument("--base")
+
     sub.add_parser("list", help="реестр баз")
 
     sub.add_parser("serve", help="MCP-сервер (stdio)")
@@ -335,6 +353,7 @@ def main(argv=None):
     {"init": cmd_init, "sync": cmd_sync, "search": cmd_search,
      "card": cmd_card, "status": cmd_status, "list": cmd_list,
      "callers": cmd_callers, "overrides": cmd_overrides, "callees": cmd_callees,
+     "impact": cmd_impact,
      "subsystems": cmd_subsystems, "selfupdate": cmd_selfupdate,
      "serve": cmd_serve, "web": cmd_web}[args.cmd](args)
 

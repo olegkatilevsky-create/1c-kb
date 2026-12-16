@@ -27,8 +27,9 @@ INSTRUCTIONS = """База знаний по выгрузке конфигура
 5. Тела методов в выдаче обрезаны. module_path — путь внутри выгрузки;
    перед правкой кода открой файл целиком (по возможности через MCP
    1c-platform-tools), а не доверяй фрагменту из поиска.
-6. Для вопросов о связях кода — kb_callers(кто вызывает функцию) и
-   kb_overrides(где переопределён хук): определения, места вызова, &Вместо,
+6. Для вопросов о связях кода — kb_callers(кто вызывает функцию),
+   kb_overrides(где переопределён хук) и kb_impact(зона поражения: что сломается
+   при изменении, транзитивно на глубину N): определения, места вызова, &Вместо,
    динамические вызовы. Статика: вызовы через рефлексность-итерации по
    «Переопределяемым» модулям видны как определения, но не как конкретные
    вызовы.
@@ -214,6 +215,22 @@ def kb_overrides(name: str, base: str = "") -> str:
     except ValueError as e:
         return str(e)
     return fmt_overrides(name, defs, direct)
+
+
+@mcp.tool()
+def kb_impact(name: str, base: str = "", depth: int = 3, limit: int = 60) -> str:
+    """Blast radius: что сломается, если изменить функцию/процедуру. Обратное
+    транзитивное замыкание графа вызовов на глубину depth: зависимые модуль-методы
+    с расстоянием (1 = прямой вызывающий), группировка по метаданным-объектам.
+    Отвечает на «кого предупредить / что тестировать после правки». Требует
+    область calls. Для одного шага назад — kb_callers."""
+    try:
+        idir, _ = _index_for(base)
+        from .calls import fmt_impact, q_impact
+        defs, rows, trunc = q_impact(idir, name, depth)
+    except ValueError as e:
+        return str(e)
+    return fmt_impact(name, defs, rows, depth, limit, trunc)
 
 
 if __name__ == "__main__":

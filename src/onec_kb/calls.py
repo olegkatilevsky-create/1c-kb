@@ -304,6 +304,108 @@ def q_callees(idir: Path, module: str, limit=60):
     return row
 
 
+def q_impact(idir: Path, name: str, depth=3, max_nodes=20000):
+    """Blast radius: транзитивное замыкание графа вызовов от метода.
+
+    Обратный BFS от всех определений «name»: узел = (модуль, метод), расстояние
+    = число шагов «кто вызывает». -> (defs, nodes, truncated), где nodes — список
+    (dist, cmlabel, module, method, kind, example), отсортирован по расстоянию;
+    truncated=True — замыкание обрезано на max_nodes (реальное влияние шире).
+    """
+    con = _db(idir)
+    lc = name.lower()
+    defs = con.execute(
+        "SELECT module, mlabel, file, line, exported FROM defs WHERE name_lc=?",
+        (lc,)).fetchall()
+    con.close()
+    seeds = {(m, lc) for m, *_ in defs}
+    if not seeds:
+        return defs, [], False
+
+    con = _db(idir)
+    nodes = {}                      # (module, method_lc) -> row-кортеж
+    frontier = set(seeds)
+    for dist in range(1, depth + 1):
+        names = sorted({n for _, n in frontier})
+        nxt = set()
+        for i in range(0, len(names), 500):
+            part = names[i:i + 500]
+            ph = ",".join("?" * len(part))
+            rows = con.execute(
+                f"SELECT callee_module, callee_name_lc, caller_module, cmlabel, "
+                f"       caller_method, kind, MIN(file || ':' || line) "
+                f"FROM edges WHERE callee_name_lc IN ({ph}) "
+                f"GROUP BY 1,2,3,4,5,6", part).fetchall()
+            for cmod, cnlc, amod, amlabel, ameth, kind, ex in rows:
+                if (cmod, cnlc) not in frontier:
+                    continue
+                node = (amod, (ameth or "").lower())
+                if node in seeds or node in nodes:
+                    continue
+                nodes[node] = (dist, amlabel, amod, ameth, kind, ex)
+                if ameth:           # код модуля при загрузке дальше не разворачиваем
+                    nxt.add(node)
+        frontier = nxt
+        if not frontier or len(nodes) >= max_nodes:
+            break
+    con.close()
+    truncated = len(nodes) >= max_nodes and bool(frontier)
+    out = sorted(nodes.values(), key=lambda r: (r[0], r[1], r[3].lower()))
+    return defs, out[:max_nodes], truncated
+
+
+def _vertex(mlabel: str) -> str:
+    """Метаданный «vertex» модуля: ОбщийМодуль.X / Справочник.Номенклатура."""
+    p = mlabel.split(".")
+    return ".".join(p[:2]) if len(p) >= 2 else mlabel
+
+
+def fmt_impact(name, defs, rows, depth=3, limit=80, truncated=False) -> str:
+    if not defs:
+        return (f"«{name}»: нет определений с таким именем — зона поражения "
+                f"не вычислима (проверь имя по kb_callers)")
+    if not rows:
+        return f"Зона поражения «{name}»: ноль — статических вызовов не найдено"
+    per_dist = {}
+    for r in rows:
+        per_dist[r[0]] = per_dist.get(r[0], 0) + 1
+    vert = {}
+    for dist, mlabel, mod, meth, kind, ex in rows:
+        v = _vertex(mlabel)
+        c = vert.setdefault(v, [0, 9])
+        c[0] += 1
+        c[1] = min(c[1], dist)
+    plus = "+" if truncated else ""
+    out = [f"Зона поражения «{name}» (глубина до {depth}): "
+           f"затронуто {plus}{len(rows)} модуль-методов в {plus}{len(vert)} объектах"]
+    if truncated:
+        out.append("  ВНИМАНИЕ: замыкание обрезано (20000 узлов) — имя слишком "
+                   "горячее/перегруженное, реальная зона шире")
+    out.append("  по расстоянию: " +
+               ", ".join(f"д{d}={per_dist[d]}" for d in sorted(per_dist)))
+    if vert:
+        top = sorted(vert.items(), key=lambda kv: (-kv[1][0], kv[1][1]))[:12]
+        out.append("\nСильнее всего затронуты (объект: методов, мин. расстояние):")
+        for v, (cnt, d) in top:
+            out.append(f"  {v:50.50} {cnt:5}  д{d}")
+    shown = 0
+    out.append(f"\nКто зависит (до {limit}):")
+    cur_dist = 0
+    for dist, mlabel, mod, meth, kind, ex in rows:
+        if shown >= limit:
+            out.append(f"  … и ещё {len(rows) - shown}")
+            break
+        if dist != cur_dist:
+            out.append(f"  — расстояние {dist} —")
+            cur_dist = dist
+        k = {"qualified": "", "dynamic": " ⚡динамич.", "local": " (внутри модуля)",
+             "override": " [ВМЕСТО]"}[kind]
+        out.append(f"  д{dist} {mlabel}" + (f".{meth}()" if meth else " (код модуля)")
+                   + f"{k}   {ex}")
+        shown += 1
+    return "\n".join(out)
+
+
 def fmt_callers(name, defs, rows) -> str:
     out = [f"Определения «{name}» ({len(defs)}):"]
     for d in defs[:15]:
