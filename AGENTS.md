@@ -42,8 +42,9 @@ GitLab — спросить у пользователя). Рабочая коп�
   `edges(caller_module,cmlabel,caller_method,callee_module,callee_method,
   callee_name_lc,file,line,kind)`;
 - `subs.db` (sqlite): `subs(name,synonym,obj,obj_lc,mdtype)`, `subs_names`.
-  TestUT: methods 76 983 / objects 8 585 / defs 615 410 / edges 2 220 921 /
-  подсистем 738.
+  TestUT: methods 76 983 / objects 8 585 / defs 625 724 / edges 2 249 919 (включая
+  модули общих форм/макетов; пересобрано `sync --graph`) / подсистем 738 /
+  экспортных методов общих модулей 81 005, из них deadapi 60.
 
 ## Ключевые грабли (проверено)
 
