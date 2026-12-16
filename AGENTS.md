@@ -5,7 +5,7 @@
 и web-UI для аналитика (`1c-kb web`). Python ≥3.10, пакет `onec_kb`,
 лицензия MIT.
 
-Вершина: **v0.5.1**. GitHub `olegkatilevsky-create/1c-kb` (origin, публичный),
+Вершина: **v0.6.0** (blast radius: `1c-kb impact` / `kb_impact`). GitHub `olegkatilevsky-create/1c-kb` (origin, публичный),
 зеркало GitVerse `edwit/1c-kb` (remote `gitverse`, пуш требует токен
 GitLab — спросить у пользователя). Рабочая копия:
 `C:/Users/jobst/Projects/1c-kb`, venv `.venv` (CLI:
@@ -21,10 +21,10 @@ GitLab — спросить у пользователя). Рабочая коп�
 | `extract.py` | разбор `.bsl`: методы, регионы, `decompound()` сложных слов |
 | `cards.py` | XML метаданных → карточки объектов (рекурсивный поиск `<Properties>`) |
 | `subs.py` | подсистемы: XML `Subsystems/**.xml` (+вложенные `…/Subsystems/X.xml`), иерархия развёрнута в родителя |
-| `calls.py` | граф вызовов: определения/рёбра из всех `.bsl` (qualified, local, dynamic `ПолучитьОбщийМодуль/Вычислить`, `&Вместо`), многострочные заголовки — `RE_DEF`+`_exported()` |
+| `calls.py` | граф вызовов: определения/рёбра из всех `.bsl` (qualified, local, dynamic `ПолучитьОбщийМодуль/Вычислить`, `&Вместо`), многострочные заголовки — `RE_DEF`+`_exported()`; blast radius — обратный BFS `q_impact` (расстояние, группировка по объектам, обрезка 20k + флаг) |
 | `sync.py` | инкрементальность: `state.json` = sha256 по ключу `<scope>::<relpath>`; карточки пересобираются только с `--cards` или при отсутствии таблицы |
 | `engine.py` | гибрид: вектор (fastembed) + BM25 (lancedb FTS), RRF, секции cards/methods, фильтр `subsystem=` (пост-фильтр с over-fetch ×4) |
-| `mcp_server.py` | MCP stdio; `instructions` в initialize; tools: kb_search, kb_object, kb_bases, kb_status, kb_callers, kb_overrides, kb_subsystems |
+| `mcp_server.py` | MCP stdio; `instructions` в initialize; tools: kb_search, kb_object, kb_bases, kb_status, kb_callers, kb_overrides, kb_subsystems, kb_impact |
 | `update.py` | selfupdate: версия из importlib.metadata, последняя = PyPI→release→тег→`main` pyproject (fallback-цепочка, таймаут 2.5 c); кэш `~/.1c-kb/update.json` (`last_check` пишется и при offline — офлайн не долбит сеть); `maybe_notify()` в конце `status`/`search`, stderr, раз в `1C_KB_UPDATE_CHECK_DAYS` (7), выкл. `1C_KB_NO_UPDATE_CHECK=1`; any exception → молча |
 | `web.py` | FastAPI + инлайн HTML (без CDN); `/api/search|card|bases|callers|snippet`, кнопки «кто вызывает»/«контекст»+`vscode://` |
 
@@ -69,6 +69,7 @@ cd C:/Users/jobst/TestUT
 .venv/... 1c-kb status                       # свежо, счётчики
 1c-kb search "получить ставку НДС номенклатуры" --top 3
 1c-kb callers ПодставитьПараметрыВСтроку --limit 3   # 43 определения
+1c-kb impact ПодставитьПараметрыВСтроку --depth 1 --limit 3   # blast radius (горячее имя: д1≈16,8 тыс.)
 1c-kb subsystems "Цены и скидки" --limit 5
 1c-kb search "записать ценку" --subsystem "Цены и скидки"
 1c-kb serve < handshake: tools из списка выше
@@ -79,7 +80,7 @@ cd C:/Users/jobst/TestUT
 
 Расширения `.cfe` с Support-статусами · авто-перестроение индекса при смене
 модели · auth для web · cross-encoder rerank ·
-`kb_dataflow` (регистры читает/пишет) · blast radius (рекурсия по графу) ·
+`kb_dataflow` (регистры читает/пишет) ·
 `diff` двух выгрузок · deadapi/дубликаты · cron dump→sync · клик-фидбек RRF.
 
 ## Стиль
