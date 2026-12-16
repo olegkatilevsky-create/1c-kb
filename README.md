@@ -102,7 +102,8 @@ VS Code (`.vscode/mcp.json` проекта):
 Инструменты: `kb_search(query, base, top, exported, include_objects,
 subsystem)`, `kb_object(name, mdtype, base)`, `kb_bases()`, `kb_status(base)`,
 `kb_callers(name, base, limit)`, `kb_overrides(name, base)`,
-`kb_impact(name, base, depth, limit)`, `kb_subsystems(name, obj, base)`. `base` — имя
+`kb_impact(name, base, depth, limit)`, `kb_deadapi(base, module, limit, include_hooks)`,
+`kb_subsystems(name, obj, base)`. `base` — имя
 из `kb_bases`/`1c-kb list` (реестр `~/.1c-kb/projects.json`); указывать
 обязательно, если баз несколько.
 
@@ -115,13 +116,14 @@ Cursor, Hermes) получают инструктаж автоматически
 
 ```
 1c-kb init [PATH] [--dump D] [--index DIR] [--name N] [--scope S ...] [--skip-build]
-1c-kb sync [--base B] [--scope S ...] [--cards]
+1c-kb sync [--base B] [--scope S ...] [--cards] [--graph]
 1c-kb search "запрос" [--top N] [--exported] [--no-objects] [--subsystem S] [--base B]
 1c-kb card ИМЯ [--mdtype M] [--base B]
 1c-kb callers ИМЯ_ФУНКЦИИ [--limit N] [--base B]  # кто вызывает
 1c-kb overrides ИМЯ_ФУНКЦИИ [--base B]            # где определена/переопределена
 1c-kb callees ИМЯ_МОДУЛЯ [--limit N] [--base B]   # куда вызывает модуль
 1c-kb impact ИМЯ_ФУНКЦИИ [--depth 3] [--limit N] [--base B]  # blast radius: что сломается при правке
+1c-kb deadapi [--module ПОДСТРОКА] [--hooks] [--limit N] [--base B]  # мёртвый API: экспорты без вызовов
 1c-kb subsystems [ИМЯ|СИНОНИМ] [--object ОБЪЕКТ]  # подсистемы: список/состав/где объект
 1c-kb status | list | serve
 1c-kb selfupdate [--check] [--upgrade] [--json]   # обновление пакета (PyPI/GitHub)
@@ -176,6 +178,14 @@ Cursor, Hermes) получают инструктаж автоматически
   глубину N (по умолчанию 3) — зависимые модуль-методы с расстоянием (1 = прямой
   вызывающий), группировка по метаданным-объектам, обрезка на 20 000 узлов с
   явным предупреждением для «горячих» имён.
+- Мёртвый API (`deadapi`/`kb_deadapi`): экспортные методы общих модулей без
+  единого вызова в графе. Исключены точки входа платформы: хуки
+  `*Переопределяемый`, модули `*ОбновлениеИнформационнойБазы`, конвенционные
+  обработчики ПРЦ (`Рассчитать` и др.). Не видны вызовы из внешних обработок,
+  расширений и не-литерального `Вычислить` — перед удалением перепроверять.
+  Важно: `Экспорт` в заголовке бывает и ПОСЛЕ закрывающей скобки
+  (`Функция Имя(П) Экспорт`) — `_exported()` балансирует скобки до конца
+  заголовка; после таких правок парсера нужен `1c-kb sync --graph`.
 
 Ориентировочное время на CPU: карточки ~8,5 тыс. ≈ 8 мин; общие модули УТ
 (~77 тыс. методов) ≈ 50 мин; один запрос ≈ 1–3 с.
@@ -203,8 +213,7 @@ Cursor, Hermes) получают инструктаж автоматически
 - Diff двух версий выгрузки: `1c-kb diff --from D1 --to D2` — добавленные /
   изменённые / удалённые объекты и экспортные методы + затронутые вызовы;
   требует версионированных индексов.
-- Мёртвый код и дубликаты: `kb_deadapi` — экспортные функции без вызовов в
-  графе и не являющиеся хуками; MinHash по телам методов — группы копий.
+- Дубликаты кода: MinHash по телам методов — группы копий.
 - Авто-обновление индекса: связка «dump config (MCP 1C Platform Tools) →
   `1c-kb sync`» по расписанию (переход из поиска в файл/строку и контекстные
   сниппеты уже сделаны в web).

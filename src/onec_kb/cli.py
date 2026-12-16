@@ -64,7 +64,7 @@ def cmd_sync(args):
             sync_modules(cf, idir, sc)
         elif sc == "calls":
             from .calls import sync_calls
-            sync_calls(cf, idir)
+            sync_calls(cf, idir, rebuild=args.graph)
     if args.scope:  # добавили новую область — запоминаем
         cfg["scopes"] = sorted(set(cfg.get("scopes", [])) | set(args.scope))
         save_config(root, cfg)
@@ -147,6 +147,16 @@ def cmd_impact(args):
     except ValueError as e:
         sys.exit(str(e))
     print(fmt_impact(args.name, defs, rows, args.depth, args.limit, trunc))
+
+
+def cmd_deadapi(args):
+    from .calls import fmt_deadapi, q_deadapi
+    _, _, _, idir = _roots(args)
+    try:
+        rows, total, dead = q_deadapi(idir, args.module, args.hooks, args.limit)
+    except ValueError as e:
+        sys.exit(str(e))
+    print(fmt_deadapi(rows, total, dead, args.module, args.limit))
 
 
 def cmd_subsystems(args):
@@ -289,6 +299,8 @@ def main(argv=None):
     p.add_argument("--scope", action="append", choices=ALL_SCOPES,
                    help="добавить область к индексируемым")
     p.add_argument("--cards", action="store_true", help="перестроить карточки")
+    p.add_argument("--graph", action="store_true",
+                   help="полный пересбор графа вызовов (после правки парсера)")
 
     p = sub.add_parser("search", help="гибридный поиск")
     p.add_argument("query")
@@ -333,6 +345,14 @@ def main(argv=None):
     p.add_argument("--limit", type=int, default=80, help="сколько зависимых показать")
     p.add_argument("--base")
 
+    p = sub.add_parser("deadapi",
+                       help="мёртвый API: экспортные методы общих модулей без вызовов")
+    p.add_argument("--module", default="", help="фильтр по подстроке имени модуля")
+    p.add_argument("--hooks", action="store_true",
+                   help="включая хуки *Переопределяемый (по умолч. исключены)")
+    p.add_argument("--limit", type=int, default=200)
+    p.add_argument("--base")
+
     sub.add_parser("list", help="реестр баз")
 
     sub.add_parser("serve", help="MCP-сервер (stdio)")
@@ -353,7 +373,7 @@ def main(argv=None):
     {"init": cmd_init, "sync": cmd_sync, "search": cmd_search,
      "card": cmd_card, "status": cmd_status, "list": cmd_list,
      "callers": cmd_callers, "overrides": cmd_overrides, "callees": cmd_callees,
-     "impact": cmd_impact,
+     "impact": cmd_impact, "deadapi": cmd_deadapi,
      "subsystems": cmd_subsystems, "selfupdate": cmd_selfupdate,
      "serve": cmd_serve, "web": cmd_web}[args.cmd](args)
 

@@ -35,7 +35,10 @@ INSTRUCTIONS = """База знаний по выгрузке конфигура
    вызовы.
 7. Тематические границы кода задаёт подсистема: kb_subsystems (список /
    содержимое / где объект) и kb_search(subsystem=...) — искать только в
-   подсистеме; карточка kb_object показывает подсистемы объекта."""
+   подсистеме; карточка kb_object показывает подсистемы объекта.
+8. kb_deadapi — экспортные методы общих модулей без вызовов в графе (кандидаты
+   на удаление). Это эвристика: внешние обработки, расширения и динамический
+   dispatch не видны — не удаляй по одному этому списку."""
 
 mcp = MCPServer("1c-kb", instructions=INSTRUCTIONS)
 
@@ -231,6 +234,23 @@ def kb_impact(name: str, base: str = "", depth: int = 3, limit: int = 60) -> str
     except ValueError as e:
         return str(e)
     return fmt_impact(name, defs, rows, depth, limit, trunc)
+
+
+@mcp.tool()
+def kb_deadapi(base: str = "", module: str = "", limit: int = 100,
+               include_hooks: bool = False) -> str:
+    """Мёртвый API: экспортные методы общих модулей, которые не вызывает никто
+    в графе вызовов — кандидаты на удаление/скрытие. Хуки *Переопределяемый,
+    модули обновления ИБ и обработчики ПРЦ исключены как точки входа платформы
+    (include_hooks=true — вернуть и их). Не видны вызовы из внешних обработок,
+    расширений и не-литерального Вычислить — перед удалением перепроверь."""
+    try:
+        idir, _ = _index_for(base)
+        from .calls import fmt_deadapi, q_deadapi
+        rows, total, dead = q_deadapi(idir, module, include_hooks, limit)
+    except ValueError as e:
+        return str(e)
+    return fmt_deadapi(rows, total, dead, module, limit)
 
 
 if __name__ == "__main__":

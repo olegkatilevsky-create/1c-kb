@@ -62,8 +62,11 @@ ROLE_RU = {"object": "модуль объекта", "manager": "модуль м�
 
 
 def iter_bsl(cf_root: Path):
-    """Все .bsl выгрузки (для графа), кроме CommonForms/CommonTemplates."""
-    skip = {"CommonForms", "CommonTemplates", "ConfigurationDef", "CSS", "Pictures", "Style"}
+    """Все .bsl выгрузки (для графа). Общие формы/макеты НЕ пропускаем:
+    своих экспортных API они не задают, но вызывают общий модуль — без них
+    граф теряет целые пласты рёбер (ложные «мёртвые» в deadapi, недобор в
+    callers/impact)."""
+    skip = {"ConfigurationDef", "CSS", "Pictures", "Style"}
     for md in sorted(cf_root.iterdir()):
         if not md.is_dir() or md.name in skip:
             continue
@@ -108,11 +111,23 @@ def _open_db(idir: Path) -> sqlite3.Connection:
 
 
 def _exported(lines, i):
-    """Экспорт в заголовке (может быть на строке параметров до `)`)"""
-    text = "\n".join(lines[i:i + 6])
-    cut = text.find(")")
-    seg = text[:cut + 1] if cut >= 0 else text
-    return bool(re.search(r"Экспорт", seg, re.IGNORECASE))
+    """Экспорт в заголовке: до `(` (`Экспорт Функция`), в параметрах (многострочные
+    заголовки) или ПОСЛЕ закрывающей `)` (`Функция Имя(П) Экспорт`) — поэтому
+    сканируем весь заголовок до сбалансированной скобки, а не отрезок до первой `)`."""
+    depth = 0
+    opened = False
+    seg = []
+    for ln in lines[i:i + 15]:
+        seg.append(ln)
+        for ch in ln:
+            if ch == "(":
+                depth += 1
+                opened = True
+            elif ch == ")":
+                depth -= 1
+        if opened and depth <= 0:
+            break
+    return bool(re.search(r"Экспорт", "\n".join(seg), re.IGNORECASE))
 
 
 def scan_file(path: Path, cf_root: Path, common_mods: set):
@@ -195,8 +210,9 @@ def scan_file(path: Path, cf_root: Path, common_mods: set):
     return mkey, mlabel, defs, edges
 
 
-def sync_calls(cf_root: Path, idir: Path, batch=200, progress=print):
-    """Инкрементальная синхронизация графа вызовов."""
+def sync_calls(cf_root: Path, idir: Path, batch=200, progress=print, rebuild=False):
+    """Инкрементальная синхронизация графа вызовов. rebuild=True — полный
+    пересбор defs/edges (после правки парсера: хэши файлов не менялись)."""
     state = load_state(idir)
     files = list(iter_bsl(cf_root))
     common_mods = {d.name for d in (cf_root / "CommonModules").iterdir()
@@ -208,15 +224,20 @@ def sync_calls(cf_root: Path, idir: Path, batch=200, progress=print):
         key = f"{SCOPE}::{rel}"
         h = _sha(f)
         hashes[key] = h
-        if state["files"].get(key) != h:
+        if rebuild or state["files"].get(key) != h:
             changed.append((key, rel, f))
     removed = [k for k in list(state["files"])
                if k.startswith(f"{SCOPE}::") and k not in hashes]
-    progress(f"{SCOPE}: файлов {len(files)}, изменились {len(changed)}, удалены {len(removed)}")
+    progress(f"{SCOPE}: файлов {len(files)}, изменились {len(changed)}, удалены {len(removed)}"
+             + (" [ПЕРЕСБОРКА]" if rebuild else ""))
     if not changed and not removed:
         return 0
 
     con = _open_db(idir)
+    if rebuild:
+        con.execute("DELETE FROM defs")
+        con.execute("DELETE FROM edges")
+        con.commit()
     for k in removed:
         rel = k.split("::", 1)[1]
         con.execute("DELETE FROM defs WHERE file=?", (rel,))
@@ -352,6 +373,68 @@ def q_impact(idir: Path, name: str, depth=3, max_nodes=20000):
     truncated = len(nodes) >= max_nodes and bool(frontier)
     out = sorted(nodes.values(), key=lambda r: (r[0], r[1], r[3].lower()))
     return defs, out[:max_nodes], truncated
+
+
+# конвенционные имена обработчиков ПРЦ — их вызывает движок расчётов по имени
+PRC_HANDLERS = {"рассчитать", "начатьновыйпериодрасчета", "установитьнейтрацию"}
+
+
+def q_deadapi(idir: Path, module: str = "", include_hooks=False, limit=200):
+    """Мёртвый API: экспортные методы общих модулей без единого вызова в графе.
+
+    Исключаются точки входа платформы (их никто не вызывает статически):
+    хуки *Переопределяемый, модули *ОбновлениеИнформационнойБазы и конвенционные
+    обработчики ПРЦ. -> (dead [(module, name, file, line)], n_exported_total,
+    n_dead_total).
+    Кэйвоты: вызовы из внешних обработок/расширений и не-литеральный Вычислить
+    в графе не видны.
+    """
+    con = _db(idir)
+    where = ["d.exported = 1", "d.module NOT LIKE '%.%'",
+             "NOT EXISTS (SELECT 1 FROM edges e "
+             " WHERE e.callee_name_lc = d.name_lc AND e.callee_module = d.module)"]
+    args = []
+    if not include_hooks:
+        ph = ",".join("?" * len(PRC_HANDLERS))
+        where.append("(d.module NOT LIKE '%Переопределяем%' "
+                     "AND d.module NOT LIKE '%ОбновлениеИнформационнойБазы%' "
+                     "AND d.name_lc NOT IN (" + ph + "))")
+        args += sorted(PRC_HANDLERS)
+    if module:
+        where.append("d.module LIKE ?")
+        args.append(f"%{module}%")
+    total = con.execute(
+        "SELECT COUNT(*) FROM defs d WHERE d.exported=1 AND d.module NOT LIKE '%.%'",
+        ()).fetchone()[0]
+    rows = con.execute(
+        f"SELECT d.module, d.name, d.file, d.line FROM defs d WHERE {' AND '.join(where)} "
+        f"ORDER BY d.module, d.name", args).fetchall()
+    con.close()
+    return rows[:limit], total, len(rows)
+
+
+def fmt_deadapi(rows, total, dead_total, module, limit) -> str:
+    filt = f" (фильтр: {module})" if module else ""
+    more = f" из {dead_total}" if dead_total > len(rows) else ""
+    out = [f"Мёртвый API{filt}: не вызывает никто {len(rows)}{more} "
+           f"экспортных методов общих модулей (всего экспортных {total})"]
+    out.append("  вне учёта: хуки *Переопределяемый, *ОбновлениеИнформационнойБазы, "
+               "обработчики ПРЦ; не видны вызовы из внешних обработок/расширений "
+               "и не-литерального Вычислить")
+    cur = None
+    shown = 0
+    for mod, name, file, line in rows:
+        if shown >= limit:
+            out.append("  … и ещё")
+            break
+        if mod != cur:
+            out.append(f"[{mod}]")
+            cur = mod
+        out.append(f"  {name}()  — {file}:{line}")
+        shown += 1
+    if not rows:
+        out.append("  — мёртвых методов не найдено")
+    return "\n".join(out)
 
 
 def _vertex(mlabel: str) -> str:
