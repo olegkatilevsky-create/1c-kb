@@ -1,9 +1,11 @@
 # 1c-kb — описание проекта для продолжения разработки
 
 Гибридная (вектор + BM25) база знаний по **выгрузке конфигурации 1С** (flat-v8
-`src/cf`) без установленной платформы: CLI `1c-kb`, MCP-сервер (`1c-kb serve`)
-и web-UI для аналитика (`1c-kb web`). Python ≥3.10, пакет `onec_kb`,
-лицензия MIT.
+`src/cf` проекта 1C Platform Tools или плоская выгрузка конфигуратора —
+`Configuration.xml` в корне папки, init пишет `dump: "."`; при конфликте
+приоритет у `src/cf`) без установленной платформы: CLI `1c-kb`, MCP-сервер
+(`1c-kb serve`) и web-UI для аналитика (`1c-kb web`). Python ≥3.10, пакет
+`onec_kb`, лицензия MIT.
 
 Вершина: **v0.7.0** (deadapi + исправлен флаг `Экспорт` в графе; ранее — v0.6.0 blast radius `1c-kb impact` / `kb_impact`). GitHub `olegkatilevsky-create/1c-kb` (origin, публичный),
 зеркало GitVerse `edwit/1c-kb` (remote `gitverse`, пуш требует токен
