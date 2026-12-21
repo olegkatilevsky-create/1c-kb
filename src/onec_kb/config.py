@@ -13,13 +13,19 @@ ALL_SCOPES = DEFAULT_SCOPES + ["modules-all", "modules-object-form"]
 
 
 def find_project(start=None):
-    """Корень проекта 1C Platform Tools: с точками вверх до packagedef/env.json/src/cf."""
+    """Корень проекта 1С. Сначала раскладка 1C Platform Tools (вверх до
+    packagedef/src/cf), затем fallback: уже инициализированный проект
+    (.1c-kb.json) или плоская выгрузка конфигуратора (папка с
+    Configuration.xml/ConfigDumpInfo.xml прямо в себе, без src/cf).
+    При конфликте src/cf/packagedef имеют приоритет."""
     cur = Path(start or os.getcwd()).resolve()
-    for d in [cur] + list(cur.parents):
-        if (d / "src" / "cf").is_dir() or (d / "packagedef").exists() \
-                or (d / "env.json").exists():
-            if (d / "src" / "cf").is_dir() or (d / "packagedef").exists():
-                return d
+    dirs = [cur] + list(cur.parents)
+    for d in dirs:
+        if (d / "src" / "cf").is_dir() or (d / "packagedef").exists():
+            return d
+    for d in dirs:
+        if (d / CONFIG_NAME).exists() or looks_like_dump(d):
+            return d
     return None
 
 
@@ -60,7 +66,8 @@ def resolve_base(base=None):
         return root, load_config(root)
     root = find_project()
     if root is None:
-        raise SystemExit("не проект 1C (нет src/cf/packagedef) и база не указана (--base)")
+        raise SystemExit("не проект 1С (нет src/cf/packagedef/.1c-kb.json/выгрузки) "
+                         "и база не указана (--base)")
     return root, load_config(root)
 
 

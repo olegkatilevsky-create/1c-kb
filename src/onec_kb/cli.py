@@ -17,14 +17,17 @@ def _roots(args):
 def cmd_init(args):
     root = Path(args.path).resolve() if args.path else find_project()
     if root is None:
-        sys.exit("не нашёл проект: укажи путь к корню (или к src/cf) явно: 1c-kb init PATH")
+        sys.exit("не нашёл проект: укажи путь к корню (или к выгрузке) явно: 1c-kb init PATH")
     if root.name == "cf" and (root / "Configuration.xml").exists():
         cf, root = root, root.parent.parent
     else:
         cf = dump_dir(root, {"dump": args.dump} if args.dump else {})
+        if not args.dump and not looks_like_dump(cf) and looks_like_dump(root):
+            cf = root  # плоская выгрузка конфигуратора: корень проекта и есть выгрузка
     if not looks_like_dump(cf):
         sys.exit(f"в {cf} нет выгрузки конфигурации (нет ConfigDumpInfo.xml/Configuration.xml).\n"
-                 f"Выгрузи через 1C Platform Tools (dump config) и повтори.")
+                 f"Выгрузи через 1C Platform Tools (dump config → src/cf) или конфигуратором\n"
+                 f"(«Выгрузить конфигурацию в XML…» прямо в папку проекта) и повтори.")
     cfg = load_config(root)
     cfg["dump"] = str(cf.relative_to(root)) if cf.is_relative_to(root) else str(cf)
     cfg["index"] = args.index
@@ -286,7 +289,7 @@ def main(argv=None):
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     p = sub.add_parser("init", help="найти выгрузку, построить индекс")
-    p.add_argument("path", nargs="?", help="корень проекта или src/cf")
+    p.add_argument("path", nargs="?", help="корень проекта или выгрузка (src/cf либо плоская)")
     p.add_argument("--dump", help="путь к выгрузке относительно корня (по умолч. src/cf)")
     p.add_argument("--index", default=".1c-kb", help="директория индекса")
     p.add_argument("--name", help="имя базы в реестре (по умолч. имя папки)")
